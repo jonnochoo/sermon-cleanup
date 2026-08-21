@@ -10,6 +10,9 @@ app.Configure(config =>
     config.AddCommand<CleanCommand>("clean")
         .WithDescription("Clean up a sermon recording (highpass filter, compression, loudness normalization, silence trimming).");
 
+    config.AddCommand<TranscribeCommand>("transcribe")
+        .WithDescription("Transcribe a video or audio recording to an SRT subtitle file (ffmpeg + whisper.cpp).");
+
     config.AddCommand<UpdateCommand>("update")
         .WithDescription("Update sermon-cleanup to the latest release.");
 });
