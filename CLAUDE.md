@@ -14,6 +14,10 @@ Both shell out to `ffmpeg` and must be kept behaviorally equivalent: same filter
 default loudness targets (`-16` LUFS / `-1.5` dBTP / `11` LRA). If you change the filter chain or
 defaults in one, check whether the other needs the same change.
 
+The C# variant also has a `transcribe` command (video/audio → `.srt` subtitles) that shells out to
+`whisper-cli` (whisper.cpp) in addition to `ffmpeg`. This has no PowerShell equivalent — it's not
+part of the cleanup pipeline the two variants keep in sync, so it doesn't need mirroring there.
+
 ## Commands
 
 ### PowerShell variant (run from `powershell/`)
@@ -31,6 +35,7 @@ dotnet build SermonCleanup.sln -c Release
 dotnet test SermonCleanup.sln -c Release --no-build
 dotnet run --project SermonCleanup.Cli -- clean                    # full interactive flow
 dotnet run --project SermonCleanup.Cli -- clean "sermon.wav"       # skip the file browser
+dotnet run --project SermonCleanup.Cli -- transcribe "sermon.mp4"  # video/audio -> .srt subtitles
 dotnet run --project SermonCleanup.Cli -- update                   # self-update
 dotnet run --project SermonCleanup.Cli -- --help                   # lists commands (no default command is set)
 ```
@@ -48,7 +53,9 @@ fails `dotnet build`, not just the CI lint step. CI (`.github/workflows/csharp-b
 
 Both `ffmpeg` (in `PATH`) and the .NET 8 SDK are required to build/run/test the C# variant —
 `SermonCleaner.IsFfmpegAvailable()` and the missing-input-file test only check the *absence*
-path; nothing in CI actually invokes ffmpeg (it isn't installed on the runner).
+path; nothing in CI actually invokes ffmpeg (it isn't installed on the runner). `transcribe`
+additionally needs `whisper-cli` (whisper.cpp) in `PATH` and a local ggml model file at run time;
+same story in CI/tests — only the absence path (`Transcriber.IsWhisperAvailable()`) is exercised.
 
 ### Cutting a release
 
@@ -105,24 +112,43 @@ The C# solution is deliberately split so domain logic never depends on the conso
     public contract other code should depend on.
   - `AudioFileTypes.IsAudioFile` is the single source of truth for which extensions are
     "supported" — both the CLI file browser and any future variant should call into this rather
-    than re-listing extensions.
+    than re-listing extensions. `VideoFileTypes.IsVideoFile` is the video equivalent;
+    `TranscribableFileTypes.IsTranscribable` is the audio-or-video union `transcribe` filters on —
+    add new categories there rather than growing `AudioFileTypes` to mean "any media file".
+  - `Transcriber` extracts a 16kHz mono WAV from the input via `ffmpeg` (whisper.cpp's expected
+    input format), then runs `whisper-cli -m <model> -f <wav> -l <lang> -osrt -of <output-without-extension>`
+    and moves/renames the `.srt` whisper-cli produces to `TranscriptionOptions.OutputFile` if the
+    caller asked for a different name. `IsWhisperAvailable()` probes `whisper-cli --help` the same
+    way `SermonCleaner.IsFfmpegAvailable()` probes `ffmpeg -version`. Same `SermonCleanupException`
+    contract as `SermonCleaner` (missing input/model/tool, non-zero exit → exception, not a raw
+    throw).
+  - `ProcessRunner` is the shared `Process`-launching helper (`RunAsync` for a full run capturing
+    stdout/stderr, `IsAvailable` for the "is this CLI tool on PATH" probe) that both `SermonCleaner`
+    and `Transcriber` sit on top of — add new external-tool orchestration here rather than
+    reimplementing `Process` plumbing per class.
 
 - **`SermonCleanup.Cli`** — Spectre.Console + Spectre.Console.Cli. `Program.cs` just builds a
-  `CommandApp`, registers `CleanCommand`/`UpdateCommand` via `config.AddCommand<T>(name)`, and sets
-  `SetApplicationVersion(AppVersion.Current)`. **No default command is set on purpose** — that's
-  what makes bare `sermon-cleanup`/`--help` print the generated command list instead of launching
-  straight into `clean`. A new command is just another `AddCommand<T>` call. Note:
-  `ExecuteAsync` on this Spectre.Console.Cli version takes a `CancellationToken` and is `protected
-  override`, not `public override`.
+  `CommandApp`, registers `CleanCommand`/`TranscribeCommand`/`UpdateCommand` via
+  `config.AddCommand<T>(name)`, and sets `SetApplicationVersion(AppVersion.Current)`. **No default
+  command is set on purpose** — that's what makes bare `sermon-cleanup`/`--help` print the
+  generated command list instead of launching straight into `clean`. A new command is just another
+  `AddCommand<T>` call. Note: `ExecuteAsync` on this Spectre.Console.Cli version takes a
+  `CancellationToken` and is `protected override`, not `public override`.
   - `CleanCommand` holds the interactive flow (prompts/summary/progress/results) that used to live
     in `Program.cs` directly; `FileBrowser.SelectInputFile` is the interactive directory walker
     (default start dir: `FileBrowser.GetDefaultStartDirectory()`, the user's Downloads folder).
+    It takes an optional `Func<string, bool>` file filter (defaulting to `AudioFileTypes.IsAudioFile`)
+    so other commands can reuse the same browser with a different predicate.
+  - `TranscribeCommand` mirrors `CleanCommand`'s shape (banner → tool-availability checks →
+    `ResolveInputFile`/prompts → summary → confirm → spinner-wrapped run) but drives `Transcriber`
+    instead of `SermonCleaner`, and passes `TranscribableFileTypes.IsTranscribable` into
+    `FileBrowser.SelectInputFile` so the picker shows video files too, not just audio.
   - `UpdateCommand` calls `SelfUpdater` (Core) to check/apply an update, and refuses to run unless
     `SelfUpdater.TryGetCurrentExecutablePath` confirms the process is a published exe rather than
     `dotnet`-hosted (`dotnet run`) — there's nothing sensible to self-update in that case.
-  - Neither command contains ffmpeg args or update-download logic — that belongs in Core.
+  - No command contains ffmpeg/whisper args or update-download logic — that belongs in Core.
     Interactive prompts require a real console (can't read piped stdin), so non-interactive repros
-    should call `SermonCleaner`/`SelfUpdater` directly rather than driving a command.
+    should call `SermonCleaner`/`Transcriber`/`SelfUpdater` directly rather than driving a command.
 
 - **`SermonCleanup.Tests`** — xUnit, references only `SermonCleanup.Core` (no UI to test).
   `SelfUpdater.IsUpdateAvailable`/`TryGetCurrentExecutablePath` are pure and tested directly;

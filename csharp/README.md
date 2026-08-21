@@ -10,19 +10,25 @@ positional/named parameters.
 ## Structure
 
 - **`SermonCleanup.Core`** — domain logic: builds the ffmpeg filter chain, runs the two-pass
-  loudnorm analysis/render, parses ffmpeg's JSON output, and checks/applies self-updates from
-  GitHub releases (`SelfUpdater`). No console or UI code; it only knows about `CleanupOptions` in
-  and a `CleanupResult` (or `SermonCleanupException`) out.
+  loudnorm analysis/render, parses ffmpeg's JSON output, transcribes video/audio to SRT subtitles
+  via whisper.cpp (`Transcriber`), and checks/applies self-updates from GitHub releases
+  (`SelfUpdater`). No console or UI code; it only knows about `CleanupOptions`/`TranscriptionOptions`
+  in and a `CleanupResult`/`TranscriptionResult` (or `SermonCleanupException`) out.
 - **`SermonCleanup.Cli`** — the Spectre.Console front end: `Program.cs` just wires up a
-  `Spectre.Console.Cli` `CommandApp` with two commands, `CleanCommand` (the interactive file
-  browser, prompts, progress spinner, result tables) and `UpdateCommand` (checks/applies an
-  update). Contains no ffmpeg or update logic itself — it only calls into `SermonCleanup.Core`.
+  `Spectre.Console.Cli` `CommandApp` with three commands: `CleanCommand` (the interactive file
+  browser, prompts, progress spinner, result tables), `TranscribeCommand` (same shape, drives
+  `Transcriber` instead), and `UpdateCommand` (checks/applies an update). Contains no ffmpeg/whisper
+  or update logic itself — it only calls into `SermonCleanup.Core`.
 - **`SermonCleanup.Tests`** — xUnit tests for `SermonCleanup.Core`.
 
 ## Commands
 
 - `sermon-cleanup clean [INPUT]` — the interactive cleanup flow. `INPUT` is optional; omit it to
   pick a file from the interactive browser.
+- `sermon-cleanup transcribe [INPUT] [-m|--model PATH] [-l|--language LANG]` — extracts audio (via
+  ffmpeg, from a video or audio file) and transcribes it to an SRT subtitle file (via whisper.cpp's
+  `whisper-cli`). `INPUT` is optional; omit it to pick a file from the interactive browser. `--model`
+  and `--language` are prompted for interactively if omitted (`--language` defaults to `auto`).
 - `sermon-cleanup update` — checks the latest GitHub release and, if newer, downloads and swaps in
   the new `sermon-cleanup.exe` (only works for an installed exe, not `dotnet run`).
 - `sermon-cleanup` (no arguments) or `--help` — lists the commands above.
@@ -32,6 +38,9 @@ positional/named parameters.
 
 - [.NET 8 SDK](https://dotnet.microsoft.com/download) — only needed if building from source
 - [ffmpeg](https://ffmpeg.org/download.html) available in your `PATH`
+- For `transcribe` only: [whisper.cpp](https://github.com/ggerganov/whisper.cpp) built with
+  `whisper-cli` available in your `PATH`, and a local ggml model file (e.g. `ggml-base.en.bin`,
+  downloadable from [huggingface.co/ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp/tree/main))
 
 ## Install
 

@@ -25,8 +25,10 @@ internal static class FileBrowser
             : Directory.GetCurrentDirectory();
     }
 
-    public static string SelectInputFile(string startDirectory)
+    /// <param name="isSupportedFile">Filters which files are shown/accepted; defaults to <see cref="AudioFileTypes.IsAudioFile"/>.</param>
+    public static string SelectInputFile(string startDirectory, Func<string, bool>? isSupportedFile = null)
     {
+        isSupportedFile ??= AudioFileTypes.IsAudioFile;
         var currentDir = new DirectoryInfo(startDirectory);
 
         while (true)
@@ -42,7 +44,7 @@ internal static class FileBrowser
             {
                 subDirs = currentDir.GetDirectories().OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase);
                 files = currentDir.GetFiles()
-                    .Where(f => AudioFileTypes.IsAudioFile(f.FullName))
+                    .Where(f => isSupportedFile(f.FullName))
                     .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase);
             }
             catch (UnauthorizedAccessException)
@@ -82,7 +84,7 @@ internal static class FileBrowser
                         AnsiConsole.MarkupLine($"[red]File not found:[/] {Markup.Escape(manualPath)}");
                         continue;
                     }
-                    if (!AudioFileTypes.IsAudioFile(manualPath))
+                    if (!isSupportedFile(manualPath))
                     {
                         AnsiConsole.MarkupLine($"[red]Unsupported file type:[/] {Markup.Escape(Path.GetExtension(manualPath))}");
                         continue;
