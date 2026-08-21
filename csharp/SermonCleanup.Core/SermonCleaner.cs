@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -19,26 +17,7 @@ public sealed class SermonCleaner
     private const string PreFilters =
         "highpass=f=90,asoftclip=type=tanh:threshold=0.9,acompressor=threshold=0.1:ratio=3:attack=20:release=300:makeup=1.4:knee=6";
 
-    public static bool IsFfmpegAvailable()
-    {
-        try
-        {
-            using var process = Process.Start(new ProcessStartInfo("ffmpeg", "-version")
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            });
-            if (process is null) return false;
-            process.WaitForExit(3000);
-            return process.ExitCode == 0;
-        }
-        catch (Win32Exception)
-        {
-            return false;
-        }
-    }
+    public static bool IsFfmpegAvailable() => ProcessRunner.IsAvailable("ffmpeg", "-version");
 
     public async Task<CleanupResult> CleanAsync(
         CleanupOptions options,
@@ -142,27 +121,8 @@ public sealed class SermonCleaner
         IEnumerable<string> arguments,
         CancellationToken cancellationToken)
     {
-        var startInfo = new ProcessStartInfo("ffmpeg")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        foreach (var arg in arguments)
-            startInfo.ArgumentList.Add(arg);
-
-        using var process = new Process { StartInfo = startInfo };
-        process.Start();
-
-        var stdErrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        var stdOutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        var stdErr = await stdErrTask.ConfigureAwait(false);
-        await stdOutTask.ConfigureAwait(false);
-
-        return (process.ExitCode, stdErr);
+        var (exitCode, _, stdErr) = await ProcessRunner.RunAsync("ffmpeg", arguments, cancellationToken).ConfigureAwait(false);
+        return (exitCode, stdErr);
     }
 
     private sealed class LoudnormAnalysis
